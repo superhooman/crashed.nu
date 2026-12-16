@@ -80,7 +80,36 @@ class PCC {
     public async getSemesters() {
         const semesters: RegistrarSemester[] = await this.request({ method: 'getSemesters' });
 
-        return semesters.map(({ ID, NAME }) => ({ label: NAME, value: ID }));
+        const options = semesters.map(({ ID, NAME }) => ({ label: NAME, value: ID }));
+
+        // The registrar publishes the next term's sections before it adds the term
+        // to this list, so probe the ID right after the newest one.
+        const next = await this.probeNextSemester(options[0]);
+
+        return next ? [next, ...options] : options;
+    }
+
+    private async probeNextSemester(latest?: { label: string, value: string }) {
+        const match = latest?.label.match(/^(Spring|Summer|Fall) (\d{4})$/);
+
+        if (!latest || !match) return null;
+
+        const [, season, year] = match;
+        const nextLabel = {
+            Spring: `Summer ${year}`,
+            Summer: `Fall ${year}`,
+            Fall: `Spring ${Number(year) + 1}`,
+        }[season as 'Spring' | 'Summer' | 'Fall'];
+        const nextId = String(Number(latest.value) + 1);
+
+        try {
+            const { items } = await this.search('', nextId, '1');
+            const hasSections = items.length > 0 && (await this.getSchedules(items[0].id, nextId)).length > 0;
+
+            return hasSections ? { label: nextLabel, value: nextId } : null;
+        } catch {
+            return null;
+        }
     }
 
     public async search(query: string, term: string, level = '-1', page = 1): Promise<{ items: Course[], cursor?: number }> {
